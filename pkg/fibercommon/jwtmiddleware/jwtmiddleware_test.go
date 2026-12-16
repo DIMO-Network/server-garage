@@ -551,3 +551,40 @@ func TestOneOfPermissionsAddress(t *testing.T) {
 		})
 	}
 }
+
+// The *OnChain variants also refuse a token for the same contract and token ID on
+// another chain; the deprecated ones keep accepting any chain.
+func TestPermissionsOnChain(t *testing.T) {
+	contract := common.HexToAddress(testContract)
+	authServer := setupAuthServer(t)
+	otherChain := "did:erc721:137:" + testContract + ":" + testTokenID
+
+	tests := []struct {
+		name         string
+		handler      fiber.Handler
+		asset        string
+		expectedCode int
+	}{
+		{"AllOf, same chain", AllOfPermissionsOnChain(1, contract, "tokenID", []string{"perm1"}), testAssetDID, fiber.StatusOK},
+		{"AllOf, other chain", AllOfPermissionsOnChain(1, contract, "tokenID", []string{"perm1"}), otherChain, fiber.StatusUnauthorized},
+		{"OneOf, same chain", OneOfPermissionsOnChain(1, contract, "tokenID", []string{"perm1"}), testAssetDID, fiber.StatusOK},
+		{"OneOf, other chain", OneOfPermissionsOnChain(1, contract, "tokenID", []string{"perm1"}), otherChain, fiber.StatusUnauthorized},
+		{"deprecated AllOf, other chain", AllOfPermissions(contract, "tokenID", []string{"perm1"}), otherChain, fiber.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			app := setupTestApp()
+			app.Use(NewJWTMiddleware(authServer.URL()+"/keys")).Get("/test/:tokenID", tt.handler, func(c *fiber.Ctx) error {
+				return c.SendStatus(fiber.StatusOK)
+			})
+
+			req := httptest.NewRequest(http.MethodGet, "/test/"+testTokenID, nil)
+			token, err := authServer.sign(makeToken(tt.asset, []string{"perm1"}))
+			require.NoError(t, err)
+			req.Header.Set("Authorization", "Bearer "+token)
+			resp, err := app.Test(req)
+			require.NoError(t, err)
+			require.Equal(t, tt.expectedCode, resp.StatusCode)
+		})
+	}
+}

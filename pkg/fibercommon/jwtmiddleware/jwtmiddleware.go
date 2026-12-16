@@ -27,61 +27,96 @@ func NewJWTMiddleware(jwkSetURLs ...string) fiber.Handler {
 	})
 }
 
-// AllOfPermissions creates a middleware that checks if the token contains all the required.
-// This middleware also checks if the token is for the correct contract and token ID.
-func AllOfPermissions(contract common.Address, tokenIDParam string, permissions []string) fiber.Handler {
+// AllOfPermissionsOnChain creates a middleware that checks that the token contains all the
+// required permissions and is for the asset contract on chainID with the token ID in tokenIDParam.
+func AllOfPermissionsOnChain(chainID uint64, contract common.Address, tokenIDParam string, permissions []string) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		tokenID, err := getTokenID(c, tokenIDParam)
 		if err != nil {
 			return err
 		}
-		return checkAllPrivileges(c, contract, tokenID, permissions)
+		return checkAllPrivileges(c, chainID, contract, tokenID, permissions)
 	}
+}
+
+// OneOfPermissionsOnChain creates a middleware that checks that the token contains any of the
+// required permissions and is for the asset contract on chainID with the token ID in tokenIDParam.
+func OneOfPermissionsOnChain(chainID uint64, contract common.Address, tokenIDParam string, permissions []string) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		tokenID, err := getTokenID(c, tokenIDParam)
+		if err != nil {
+			return err
+		}
+		return checkOneOfPrivileges(c, chainID, contract, tokenID, permissions)
+	}
+}
+
+// AllOfPermissionsAddressOnChain creates a middleware that checks that the token contains all the
+// required permissions and is for the address in addressParam on chainID.
+func AllOfPermissionsAddressOnChain(chainID uint64, addressParam string, permissions []string) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		ethAddress, err := getEthAddress(c, addressParam)
+		if err != nil {
+			return err
+		}
+		return checkAllPrivileges(c, chainID, ethAddress, nil, permissions)
+	}
+}
+
+// OneOfPermissionsAddressOnChain creates a middleware that checks that the token contains any of the
+// required permissions and is for the address in addressParam on chainID.
+func OneOfPermissionsAddressOnChain(chainID uint64, addressParam string, permissions []string) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		ethAddress, err := getEthAddress(c, addressParam)
+		if err != nil {
+			return err
+		}
+		return checkOneOfPrivileges(c, chainID, ethAddress, nil, permissions)
+	}
+}
+
+// AllOfPermissions creates a middleware that checks if the token contains all the required.
+// This middleware also checks if the token is for the correct contract and token ID.
+//
+// Deprecated: it accepts the asset on any chain. Use AllOfPermissionsOnChain.
+func AllOfPermissions(contract common.Address, tokenIDParam string, permissions []string) fiber.Handler {
+	return AllOfPermissionsOnChain(anyChain, contract, tokenIDParam, permissions)
 }
 
 // OneOfPermissions creates a middleware that checks if the token contains any of the required.
 // This middleware also checks if the token is for the correct contract and token ID.
+//
+// Deprecated: it accepts the asset on any chain. Use OneOfPermissionsOnChain.
 func OneOfPermissions(contract common.Address, tokenIDParam string, permissions []string) fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		tokenID, err := getTokenID(c, tokenIDParam)
-		if err != nil {
-			return err
-		}
-		return checkOneOfPrivileges(c, contract, tokenID, permissions)
-	}
+	return OneOfPermissionsOnChain(anyChain, contract, tokenIDParam, permissions)
 }
 
 // AllOfPermissionsAddress creates a middleware that checks if the token contains all the required.
 // This middleware also checks if the token is for the correct contract and token ID.
+//
+// Deprecated: it accepts the asset on any chain. Use AllOfPermissionsAddressOnChain.
 func AllOfPermissionsAddress(addressParam string, permissions []string) fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		ethAddress, err := getEthAddress(c, addressParam)
-		if err != nil {
-			return err
-		}
-		return checkAllPrivileges(c, ethAddress, nil, permissions)
-	}
+	return AllOfPermissionsAddressOnChain(anyChain, addressParam, permissions)
 }
 
 // OneOfPermissionsAddress creates a middleware that checks if the token contains any of the required.
 // This middleware also checks if the token is for the correct contract and token ID.
+//
+// Deprecated: it accepts the asset on any chain. Use OneOfPermissionsAddressOnChain.
 func OneOfPermissionsAddress(addressParam string, permissions []string) fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		ethAddress, err := getEthAddress(c, addressParam)
-		if err != nil {
-			return err
-		}
-		return checkOneOfPrivileges(c, ethAddress, nil, permissions)
-	}
+	return OneOfPermissionsAddressOnChain(anyChain, addressParam, permissions)
 }
 
-func checkOneOfPrivileges(ctx *fiber.Ctx, contract common.Address, tokenID *big.Int, permissions []string) error {
+// anyChain, as a chain ID, skips the chain check (no chain has ID 0).
+const anyChain uint64 = 0
+
+func checkOneOfPrivileges(ctx *fiber.Ctx, chainID uint64, contract common.Address, tokenID *big.Int, permissions []string) error {
 	claims, err := GetTokenClaim(ctx)
 	if err != nil {
 		return err
 	}
 	// This checks that the privileges are for the token specified by the path variable and the contract address is correct.
-	err = validateTokenIDAndAddress(ctx, contract, tokenID, claims)
+	err = validateTokenIDAndAddress(chainID, contract, tokenID, claims)
 	if err != nil {
 		return err
 	}
@@ -95,13 +130,13 @@ func checkOneOfPrivileges(ctx *fiber.Ctx, contract common.Address, tokenID *big.
 	return fiber.NewError(fiber.StatusUnauthorized, "Unauthorized! Token does not contain any of the required privileges")
 }
 
-func checkAllPrivileges(ctx *fiber.Ctx, contract common.Address, tokenID *big.Int, permissions []string) error {
+func checkAllPrivileges(ctx *fiber.Ctx, chainID uint64, contract common.Address, tokenID *big.Int, permissions []string) error {
 	claims, err := GetTokenClaim(ctx)
 	if err != nil {
 		return err
 	}
 	// This checks that the privileges are for the token specified by the path variable and the contract address is correct.
-	err = validateTokenIDAndAddress(ctx, contract, tokenID, claims)
+	err = validateTokenIDAndAddress(chainID, contract, tokenID, claims)
 	if err != nil {
 		return err
 	}
@@ -115,12 +150,15 @@ func checkAllPrivileges(ctx *fiber.Ctx, contract common.Address, tokenID *big.In
 	return ctx.Next()
 }
 
-func validateTokenIDAndAddress(ctx *fiber.Ctx, contract common.Address, tokenID *big.Int, claims *tokenclaims.Token) error {
+func validateTokenIDAndAddress(chainID uint64, contract common.Address, tokenID *big.Int, claims *tokenclaims.Token) error {
 	assetDID, err := cloudevent.DecodeERC721DID(claims.Asset)
 	if err != nil {
 		return fiber.NewError(fiber.StatusUnauthorized, "Unauthorized! invalid asset")
 	}
 
+	if chainID != anyChain && assetDID.ChainID != chainID {
+		return fiber.NewError(fiber.StatusUnauthorized, fmt.Sprintf("Provided token is for the wrong chain: %d", assetDID.ChainID))
+	}
 	if tokenID != nil && assetDID.TokenID.Cmp(tokenID) != 0 {
 		return fiber.NewError(fiber.StatusUnauthorized, "Unauthorized! mismatch token Id provided")
 	}
