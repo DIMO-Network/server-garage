@@ -11,6 +11,10 @@ import (
 )
 
 // ErrorPresenter is a custom error presenter that logs the error and returns a gqlerror.Error.
+//
+// It does not keep raw resolver errors from callers on its own: gqlgen wraps
+// every resolver error in a *gqlerror.Error carrying the raw message before
+// the presenter runs. Install MaskRawErrors next to it for that.
 func ErrorPresenter(ctx context.Context, err error) *gqlerror.Error {
 	if err == nil {
 		return nil
