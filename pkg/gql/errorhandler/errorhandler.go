@@ -33,14 +33,17 @@ func ErrorPresenter(ctx context.Context, err error) *gqlerror.Error {
 	return gqlErr
 }
 
-// NewErrorWithMsg creates a new gqlerror.Error with a message and code.
+// NewErrorWithMsg creates a new gqlerror.Error with a message and code. Its
+// "reason" extension is the text of the HTTP status the code stands for
+// (StatusForCode): "Unauthorized" for CodeUnauthorized, "Internal Server
+// Error" for a code this package does not define.
 func NewErrorWithMsg(ctx context.Context, err error, message string, code string) *gqlerror.Error {
 	return &gqlerror.Error{
 		Err:     err,
 		Message: message,
 		Path:    graphql.GetPath(ctx),
 		Extensions: map[string]interface{}{
-			"reason": http.StatusText(http.StatusInternalServerError),
+			"reason": http.StatusText(StatusForCode(code)),
 			"code":   code,
 		},
 	}
