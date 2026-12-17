@@ -1,5 +1,7 @@
 package errorhandler
 
+import "net/http"
+
 const (
 	// CodeUnknown is the code for when an error occurred before your server could attempt to parse the given GraphQL operation.
 	CodeUnknown = "UNKNOWN"
@@ -21,4 +23,28 @@ const (
 	CodeForbidden = "FORBIDDEN"
 	// CodeTooManyRequests is the code for when a user has made too many requests.
 	CodeTooManyRequests = "TOO_MANY_REQUESTS"
+	// CodeServiceUnavailable is the code for when the server cannot answer right now (a timeout or a dependency down); the caller may retry.
+	CodeServiceUnavailable = "SERVICE_UNAVAILABLE"
 )
+
+// StatusForCode is the HTTP status a code stands for, whose text
+// NewErrorWithMsg sends as the "reason" extension. A code this package does
+// not define is a 500.
+func StatusForCode(code string) int {
+	switch code {
+	case CodeBadRequest, CodeBadUserInput, CodeGraphQLParseFailed, CodeGraphQLValidationFailed:
+		return http.StatusBadRequest
+	case CodeUnauthorized:
+		return http.StatusUnauthorized
+	case CodeForbidden:
+		return http.StatusForbidden
+	case CodeNotFound:
+		return http.StatusNotFound
+	case CodeTooManyRequests:
+		return http.StatusTooManyRequests
+	case CodeServiceUnavailable:
+		return http.StatusServiceUnavailable
+	default:
+		return http.StatusInternalServerError
+	}
+}

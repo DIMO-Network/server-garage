@@ -45,18 +45,28 @@ func PassThroughAs[T error](code string) PassThroughFunc {
 //
 // What reaches the caller unchanged:
 //   - a *gqlerror.Error or gqlerror.List anywhere in the chain, such as the
-//     NewXxxError constructors in this package. A gqlerror wrapped in more
-//     text (fmt.Errorf("...: %w", gqlErr)) passes as the inner gqlerror only,
-//     since the outer text is the kind of detail being masked.
+//     NewXxxError constructors in this package or gqlerror.Errorf. A gqlerror
+//     wrapped in more text (fmt.Errorf("...: %w", gqlErr)) passes as the
+//     inner gqlerror only, since the outer text is the kind of detail being
+//     masked. A gqlerror.List is checked item by item.
 //   - errors a PassThrough function claims, coded as it says.
+//
+// A gqlerror with no "code" extension that wraps another error
+// (gqlerror.Wrap(err), graphql.ErrorOnPath(ctx, err)) carries that error's
+// raw text as its message, so it is treated as the error it wraps: offered to
+// PassThrough, else masked.
 //
 // Everything else becomes a coded INTERNAL_SERVER_ERROR with the message
 // "internal server error". The original error stays in the gqlerror's Err,
 // which ErrorPresenter logs.
 //
-// Argument coercion runs before field middleware, so input errors keep their
-// messages. Errors a resolver adds with graphql.AddError instead of returning
-// do not pass through MaskRawErrors and are sent as they are.
+// Not covered: argument coercion runs before field middleware, so input
+// errors keep their messages. Errors a resolver adds with graphql.AddError
+// instead of returning do not pass through MaskRawErrors and are sent as they
+// are. A panic is not an error return either: gqlgen's recover function turns
+// it into the caller's error (graphql.DefaultRecover sends "internal system
+// error"). And a message built from raw text (gqlerror.Errorf("...: %v", err))
+// is the caller's own text to MaskRawErrors and passes.
 type MaskRawErrors struct {
 	// PassThrough lists the service's own caller-facing error types that are
 	// not gqlerrors. The first function that claims an error decides its code.
@@ -95,12 +105,42 @@ func (m MaskRawErrors) Mask(ctx context.Context, err error) error {
 	// what is being masked.
 	var list gqlerror.List
 	if errors.As(err, &list) {
-		return list
+		out := make(gqlerror.List, 0, len(list))
+		for _, e := range list {
+			if e != nil {
+				out = append(out, m.maskGQLError(ctx, e))
+			}
+		}
+		return out
 	}
 	var gqlErr *gqlerror.Error
 	if errors.As(err, &gqlErr) {
+		return m.maskGQLError(ctx, gqlErr)
+	}
+	return m.maskRaw(ctx, err)
+}
+
+// maskGQLError passes gqlErr unless it is an uncoded wrapper of another error,
+// whose message is that error's raw text; that one is masked as the error it
+// wraps, keeping its path.
+func (m MaskRawErrors) maskGQLError(ctx context.Context, gqlErr *gqlerror.Error) *gqlerror.Error {
+	if gqlErr.Err == nil || ErrCode(gqlErr) != "" {
 		return gqlErr
 	}
+	var inner *gqlerror.Error
+	if errors.As(gqlErr.Err, &inner) {
+		return m.maskGQLError(ctx, inner)
+	}
+	masked := m.maskRaw(ctx, gqlErr.Err)
+	if len(gqlErr.Path) > 0 {
+		masked.Path = gqlErr.Path
+	}
+	return masked
+}
+
+// maskRaw is the coded error a PassThrough function gives for err, or a coded
+// internal server error that keeps err for logging.
+func (m MaskRawErrors) maskRaw(ctx context.Context, err error) *gqlerror.Error {
 	for _, pass := range m.PassThrough {
 		if pass == nil {
 			continue
